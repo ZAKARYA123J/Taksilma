@@ -1,35 +1,35 @@
-import {
-  DarkTheme,
-  DefaultTheme,
-  ThemeProvider,
-} from "@react-navigation/native";
-import { Stack } from "expo-router";
-import { StatusBar } from "expo-status-bar";
-import * as SplashScreen from "expo-splash-screen";
-import "react-native-reanimated";
-
+import SplashScreenComponent from "@/components/splashscreen";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { useState } from "react";
+import "react-native-reanimated";
 
 export const unstable_settings = {
   anchor: "(tabs)",
 };
-SplashScreen.setOptions({
-  duration: 1000,
-  fade: true,
-});
-export default function RootLayout() {
-  const colorScheme = useColorScheme();
 
+SplashScreen.hideAsync()
+export default function RootLayout() {
+  const [ready,setReady]=useState(false)
+  const colorScheme = useColorScheme();
+if(!ready){
+  return <SplashScreenComponent onFinish={()=>setReady(true)}/>
+}
   return (
-    <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
+    <>
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
           name="modal"
           options={{ presentation: "modal", title: "Modal" }}
         />
+        <Stack.Screen
+          name="cartscreen"
+        />
       </Stack>
       <StatusBar style="auto" />
-    </ThemeProvider>
+    </>
   );
 }
