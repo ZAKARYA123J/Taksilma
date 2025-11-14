@@ -28,7 +28,6 @@ const App = () => {
     sheetRef.current?.close();
   }, []);
 
-  // render
   const renderItem = useCallback(
     ({ item}:any) => (
       <View style={styles.itemContainer}>

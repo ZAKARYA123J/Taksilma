@@ -1,91 +1,58 @@
+import { LocationSearchInput } from '@/components/LocationSearchInput';
+import GeocodingService from '@/services/geocodingService';
+import { useRideStore } from '@/store/rideStore';
+import { calculatePrice } from "@/utils/calculatePrice";
+import { CalculateDistance } from "@/utils/distance";
 import BottomSheet, { BottomSheetFlatList } from "@gorhom/bottom-sheet";
-import * as Location from 'expo-location';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
   Modal,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 
-// Distance calculation function
-export interface Coordinates {
-  latitude: number;
-  longitude: number;
-}
-
-export const calculateDistance = (coord1: Coordinates, coord2: Coordinates): number => {
-  const R: number = 6371; // Rayon de la Terre en km
-  const dLat: number = toRad(coord2.latitude - coord1.latitude);
-  const dLon: number = toRad(coord2.longitude - coord1.longitude);
-  const a: number = 
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(coord1.latitude)) * 
-    Math.cos(toRad(coord2.latitude)) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c: number = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  const distance: number = R * c;
-  return distance; // en km
-};
-
-const toRad = (value:number) => (value * Math.PI) / 180;
-
-// Price calculation function
-export interface FareComponents {
-  base: number;
-  perKm: number;
-  distanceKm: number;
-  total: number;
-}
-
-export const calculatePrice = (distanceKm: number): number => {
-  const PRISE_EN_CHARGE: number = 7; // DH
-  const PRIX_PAR_KM: number = 3; // DH
-
-  const fare: FareComponents = {
-    base: PRISE_EN_CHARGE,
-    perKm: PRIX_PAR_KM,
-    distanceKm,
-    total: PRISE_EN_CHARGE + (distanceKm * PRIX_PAR_KM),
-  };
-
-  return Math.round(fare.total * 100) / 100; // Arrondir à 2 décimales
-};
-
 export default function RideShareApp() {
-  const casablancaCenter = { latitude: 33.5731, longitude: -7.5898 };
-  
-  const [pickup, setPickup] = useState('Ma position actuelle');
-  const [dropoff, setDropoff] = useState('Marina de Casablanca');
-  const [currentLocation, setCurrentLocation] = useState<{latitude: number; longitude: number}>({
-    latitude: 33.5731,
-    longitude: -7.5898
-  });
-  const [dropoffCoords, setDropoffCoords] = useState({latitude: 33.5850, longitude: -7.6100});
-  const [distance, setDistance] = useState<number>(0);
-  const [price, setPrice] = useState<number>(0);
-  const [selectedTaxi, setSelectedTaxi] = useState<any>(null);
-  const [showReservationModal, setShowReservationModal] = useState(false);
-  
+
+  const {
+    currentLocation,
+    pickupLocation,
+    dropoffLocation,
+    selectedTaxi,
+    availableTaxis,
+    distance,
+    price,
+    estimatedTime,
+    activeReservation,
+    setCurrentLocation,
+    setPickupLocation,
+    setDropoffLocation,
+    selectTaxi,
+    setAvailableTaxis,
+    updateTripDetails,
+    createReservation,
+    updateReservationStatus,
+    cancelReservation,
+  } = useRideStore();
+
   const mapRef = useRef<MapView>(null);
   const sheetRef = useRef<BottomSheet>(null);
+  const [showReservationModal, setShowReservationModal] = React.useState(false);
 
-  const [region, setRegion] = useState({
+  const [region, setRegion] = React.useState({
     latitude: 33.5731,
     longitude: -7.5898,
     latitudeDelta: 0.05,
-    longitudeDelta: 0.05
+    longitudeDelta: 0.05,
   });
 
-  // Simulate nearby taxis in Casablanca
-  const [taxis] = useState([
+  // Mock taxis data
+  const mockTaxis = useMemo(() => [
     {
       id: 1,
       driver: 'Ahmed Benali',
@@ -93,25 +60,31 @@ export default function RideShareApp() {
       rating: 4.8,
       plate: 'A-12345',
       latitude: 33.5750,
+       address:"",
       longitude: -7.5920,
+      phone: '+212 6XX-XXXXXX',
     },
     {
       id: 2,
       driver: 'Fatima Alaoui',
+      address:"",
       car: 'Peugeot 208',
       rating: 4.9,
       plate: 'B-67890',
       latitude: 33.5715,
       longitude: -7.5880,
+      phone: '+212 6XX-XXXXXX',
     },
     {
       id: 3,
       driver: 'Mohamed Idrissi',
       car: 'Renault Clio',
+       address:"",
       rating: 4.7,
       plate: 'C-24680',
       latitude: 33.5760,
       longitude: -7.5910,
+      phone: '+212 6XX-XXXXXX',
     },
     {
       id: 4,
@@ -121,111 +94,146 @@ export default function RideShareApp() {
       plate: 'D-13579',
       latitude: 33.5720,
       longitude: -7.5865,
+      phone: '+212 6XX-XXXXXX',
     },
-  ]);
-
-  const suggestedPlaces = [
-    'Hassan II Mosque',
-    'Marina de Casablanca',
-    'Morocco Mall',
-    'Ain Diab',
-  ];
+  ], []);
 
   const snapPoints = useMemo(() => ["30%", "50%", "75%"], []);
 
-  useEffect(() => {
-
-    const initialLocation = { latitude: 33.5731, longitude: -7.5898 };
-    setCurrentLocation(initialLocation);
-    setRegion({
-      ...initialLocation,
-      latitudeDelta: 0.05,
-      longitudeDelta: 0.05
-    });
-  }, []);
-
-  useEffect(() => {
-    if (currentLocation) {
-      const dist = calculateDistance(currentLocation, dropoffCoords);
-      setDistance(dist);
-      setPrice(calculatePrice(dist));
-    }
-  }, [currentLocation, dropoffCoords]);
-
-  const getCurrentLocation = async () => {
+  // Initialize location and taxis
+ // In your main component, update the useEffect
+useEffect(() => {
+  const initializeApp = async () => {
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission refusée', 'Permission de localisation requise');
-        return;
+      // Get current location with reverse geocoding
+      const initialCoords = { latitude: 33.5731, longitude: -7.5898 };
+      
+      // Use the service directly
+      const locationData = await GeocodingService.reverseGeocode(
+        initialCoords.latitude,
+        initialCoords.longitude
+      );
+
+      if (locationData) {
+        setCurrentLocation(locationData);
+        setPickupLocation(locationData);
       }
-      const location = await Location.getCurrentPositionAsync({});
-      const { longitude, latitude } = location.coords;
-      setCurrentLocation({ latitude, longitude });
+
       setRegion({
-        latitude,
-        longitude,
+        ...initialCoords,
         latitudeDelta: 0.05,
-        longitudeDelta: 0.05
+        longitudeDelta: 0.05,
       });
-    } catch {
-      console.log("error getting location");
+
+      // Load taxis
+      setAvailableTaxis(mockTaxis);
+    } catch (error) {
+      console.error('Initialization error:', error);
+      // Fallback: set default location even if geocoding fails
+      const defaultLocation = {
+        name: 'Casablanca, Morocco',
+        address:"",
+        latitude: 33.5731,
+        longitude: -7.5898,
+      };
+      setCurrentLocation(defaultLocation);
+      setPickupLocation(defaultLocation);
+      setAvailableTaxis(mockTaxis);
     }
   };
+
+  initializeApp();
+}, []);
+
+  // Calculate trip details when locations change
+  useEffect(() => {
+    if (pickupLocation && dropoffLocation) {
+      const dist = CalculateDistance(
+        { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
+        { latitude: dropoffLocation.latitude, longitude: dropoffLocation.longitude }
+      );
+      const calculatedPrice = calculatePrice(dist);
+      const eta = Math.ceil(dist * 3); // 3 minutes per km estimate
+
+      updateTripDetails(dist, calculatedPrice, eta);
+
+      // Animate map to show both points
+      if (mapRef.current) {
+        mapRef.current.fitToCoordinates(
+          [
+            { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
+            { latitude: dropoffLocation.latitude, longitude: dropoffLocation.longitude },
+          ],
+          {
+            edgePadding: { top: 100, right: 50, bottom: 300, left: 50 },
+            animated: true,
+          }
+        );
+      }
+    }
+  }, [pickupLocation, dropoffLocation]);
 
   const recenterMap = () => {
     if (currentLocation) {
       mapRef.current?.animateToRegion({
-        ...currentLocation,
+        latitude: currentLocation.latitude,
+        longitude: currentLocation.longitude,
         latitudeDelta: 0.05,
         longitudeDelta: 0.05,
       }, 1000);
     }
   };
 
-  interface Taxi {
-    id: number;
-    driver: string;
-    car: string;
-    rating: number;
-    plate: string;
-    latitude: number;
-    longitude: number;
-  }
-
-  const handleTaxiSelect = (taxi: Taxi): void => {
-    setSelectedTaxi(taxi);
-    sheetRef.current?.snapToIndex(2); // Open to 75%
+  const handleTaxiSelect = (taxi: typeof mockTaxis[0]) => {
+    selectTaxi(taxi);
+    sheetRef.current?.snapToIndex(2);
   };
 
   const handleReservation = () => {
-    if (selectedTaxi) {
+    if (selectedTaxi && pickupLocation && dropoffLocation) {
       setShowReservationModal(true);
     }
   };
 
   const confirmReservation = () => {
-    setShowReservationModal(false);
-    Alert.alert(
-      '✅ Réservation Confirmée',
-      `Votre taxi arrive dans ${Math.ceil(distance * 3)} minutes!`,
-      [{ 
-        text: 'OK',
-        onPress: () => {
-          setSelectedTaxi(null);
-          sheetRef.current?.snapToIndex(0);
-        }
-      }]
-    );
+    if (selectedTaxi && pickupLocation && dropoffLocation) {
+      createReservation({
+        taxiId: selectedTaxi.id,
+        taxi: selectedTaxi,
+        pickup: pickupLocation,
+        dropoff: dropoffLocation,
+        distance,
+        price,
+        estimatedTime,
+        paymentMethod: 'cash',
+      });
+
+      setShowReservationModal(false);
+      
+      Alert.alert(
+        '✅ Réservation Confirmée',
+        `${selectedTaxi.driver} arrive dans ${estimatedTime} minutes!\n\nRéférence: ${activeReservation?.id}`,
+        [{ 
+          text: 'OK',
+          onPress: () => {
+            selectTaxi(null);
+            sheetRef.current?.snapToIndex(0);
+          }
+        }]
+      );
+    }
   };
 
-  const cancelReservation = () => {
+  const cancelReservationHandler = () => {
     setShowReservationModal(false);
   };
 
-  const renderTaxiItem = useCallback(({ item }:any) => {
-    const taxiDistance = currentLocation 
-      ? calculateDistance(currentLocation, { latitude: item.latitude, longitude: item.longitude })
+  const renderTaxiItem = useCallback(({ item }: any) => {
+    const taxiDistance = pickupLocation 
+      ? CalculateDistance(
+          { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
+          { latitude: item.latitude, longitude: item.longitude }
+        )
       : 0;
 
     return (
@@ -250,7 +258,7 @@ export default function RideShareApp() {
         </View>
       </TouchableOpacity>
     );
-  }, [currentLocation, selectedTaxi]);
+  }, [pickupLocation, selectedTaxi]);
 
   return (
     <GestureHandlerRootView style={styles.container}>
@@ -263,12 +271,12 @@ export default function RideShareApp() {
         showsUserLocation
         showsMyLocationButton={false}
       >
-        {/* Polyline/Trajectory from pickup to dropoff */}
-        {currentLocation && (
+        {/* Route Line */}
+        {pickupLocation && dropoffLocation && (
           <Polyline
             coordinates={[
-              currentLocation,
-              dropoffCoords
+              { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
+              { latitude: dropoffLocation.latitude, longitude: dropoffLocation.longitude }
             ]}
             strokeColor="#3b82f6"
             strokeWidth={4}
@@ -276,10 +284,10 @@ export default function RideShareApp() {
           />
         )}
 
-        {/* Pickup Marker (Current Location) */}
-        {currentLocation && (
+        {/* Pickup Marker */}
+        {pickupLocation && (
           <Marker
-            coordinate={currentLocation}
+            coordinate={{ latitude: pickupLocation.latitude, longitude: pickupLocation.longitude }}
             anchor={{ x: 0.5, y: 0.5 }}
           >
             <View style={styles.pickupMarker}>
@@ -289,20 +297,22 @@ export default function RideShareApp() {
         )}
 
         {/* Dropoff Marker */}
-        <Marker
-          coordinate={dropoffCoords}
-          anchor={{ x: 0.5, y: 1 }}
-        >
-          <View style={styles.markerContainer}>
-            <View style={styles.marker}>
-              <Text style={styles.markerText}>🎯</Text>
+        {dropoffLocation && (
+          <Marker
+            coordinate={{ latitude: dropoffLocation.latitude, longitude: dropoffLocation.longitude }}
+            anchor={{ x: 0.5, y: 1 }}
+          >
+            <View style={styles.markerContainer}>
+              <View style={styles.marker}>
+                <Text style={styles.markerText}>🎯</Text>
+              </View>
+              <View style={styles.markerArrow} />
             </View>
-            <View style={styles.markerArrow} />
-          </View>
-        </Marker>
+          </Marker>
+        )}
 
         {/* Taxi Markers */}
-        {taxis.map((taxi) => (
+        {availableTaxis.map((taxi:any) => (
           <Marker
             key={taxi.id}
             coordinate={{ latitude: taxi.latitude, longitude: taxi.longitude }}
@@ -333,11 +343,11 @@ export default function RideShareApp() {
         </View>
       </TouchableOpacity>
 
-      {/* Distance and Price Display */}
-      {currentLocation && (
+      {pickupLocation && dropoffLocation && (
         <View style={styles.infoCard}>
           <Text style={styles.infoText}>Distance: {distance.toFixed(2)} km</Text>
-          <Text style={styles.priceInfo}>Prix: {price} DH</Text>
+          <Text style={styles.priceInfo}>Prix: {price.toFixed(2)} DH</Text>
+          <Text style={styles.etaInfo}>Temps: ~{estimatedTime} min</Text>
         </View>
       )}
 
@@ -351,14 +361,13 @@ export default function RideShareApp() {
           {/* Location Inputs */}
           <View style={styles.locationSection}>
             <Text style={styles.label}>PICKUP</Text>
-            <View style={styles.locationRow}>
-              <View style={styles.pickupDot} />
-              <TextInput
-                style={styles.input}
-                value={pickup}
-                onChangeText={setPickup}
-              />
-            </View>
+            <LocationSearchInput
+              value={pickupLocation?.name || ''}
+              onLocationSelect={setPickupLocation}
+              placeholder="Enter pickup location"
+              userLocation={currentLocation}
+              type="pickup"
+            />
           </View>
 
           <View style={styles.dottedLineContainer}>
@@ -367,54 +376,35 @@ export default function RideShareApp() {
 
           <View style={styles.locationSection}>
             <Text style={styles.label}>DROP-OFF</Text>
-            <View style={styles.locationRow}>
-              <View style={styles.dropoffPin}>
-                <View style={styles.pinCircle} />
-                <View style={styles.pinPoint} />
-              </View>
-              <TextInput
-                style={styles.input}
-                value={dropoff}
-                onChangeText={setDropoff}
-              />
-            </View>
+            <LocationSearchInput
+              value={dropoffLocation?.name || ''}
+              onLocationSelect={setDropoffLocation}
+              placeholder="Enter destination"
+              userLocation={currentLocation}
+              type="dropoff"
+            />
           </View>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.suggestionsScroll}
-            contentContainerStyle={styles.suggestionsContainer}
-          >
-            {suggestedPlaces.map((place, index) => (
-              <TouchableOpacity
-                key={index}
-                style={styles.suggestionChip}
-                onPress={() => setDropoff(place)}
-              >
-                <Text style={styles.suggestionText}>{place}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
           {/* Available Taxis List */}
-          <Text style={styles.sectionTitle}>Taxis Disponibles ({taxis.length})</Text>
+          <Text style={styles.sectionTitle}>
+            Taxis Disponibles ({availableTaxis.length})
+          </Text>
           
           <BottomSheetFlatList
-            data={taxis}
-            keyExtractor={(item:any) => item.id.toString()}
+            data={availableTaxis}
+            keyExtractor={(item: any) => item.id.toString()}
             renderItem={renderTaxiItem}
             contentContainerStyle={styles.taxiList}
           />
 
           {/* Reservation Button */}
-          {selectedTaxi && (
+          {selectedTaxi && pickupLocation && dropoffLocation && (
             <TouchableOpacity 
               style={styles.reserveButton}
               onPress={handleReservation}
             >
               <Text style={styles.reserveButtonText}>
-                Réserver - {price} DH
+                Réserver - {price.toFixed(2)} DH
               </Text>
             </TouchableOpacity>
           )}
@@ -426,20 +416,18 @@ export default function RideShareApp() {
         visible={showReservationModal}
         transparent={true}
         animationType="fade"
-        onRequestClose={cancelReservation}
+        onRequestClose={cancelReservationHandler}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            {/* Header */}
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Confirmer la Réservation</Text>
-              <TouchableOpacity onPress={cancelReservation}>
+              <TouchableOpacity onPress={cancelReservationHandler}>
                 <Text style={styles.closeButton}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Driver Info */}
-            {selectedTaxi && (
+            {selectedTaxi && pickupLocation && dropoffLocation && (
               <>
                 <View style={styles.driverCard}>
                   <View style={styles.driverAvatar}>
@@ -457,18 +445,21 @@ export default function RideShareApp() {
                   </View>
                 </View>
 
-                {/* Trip Details */}
                 <View style={styles.tripDetails}>
                   <View style={styles.tripRow}>
                     <Text style={styles.tripLabel}>📍 Départ</Text>
-                    <Text style={styles.tripValue}>{pickup}</Text>
+                    <Text style={styles.tripValue} numberOfLines={1}>
+                      {pickupLocation.name}
+                    </Text>
                   </View>
                   
                   <View style={styles.tripDivider} />
                   
                   <View style={styles.tripRow}>
                     <Text style={styles.tripLabel}>🎯 Arrivée</Text>
-                    <Text style={styles.tripValue}>{dropoff}</Text>
+                    <Text style={styles.tripValue} numberOfLines={1}>
+                      {dropoffLocation.name}
+                    </Text>
                   </View>
                   
                   <View style={styles.tripDivider} />
@@ -482,32 +473,32 @@ export default function RideShareApp() {
                   
                   <View style={styles.tripRow}>
                     <Text style={styles.tripLabel}>⏱️ Temps estimé</Text>
-                    <Text style={styles.tripValue}>~{Math.ceil(distance * 3)} min</Text>
+                    <Text style={styles.tripValue}>~{estimatedTime} min</Text>
                   </View>
                 </View>
 
-                {/* Price Summary */}
                 <View style={styles.priceSummary}>
                   <View style={styles.priceRow}>
                     <Text style={styles.priceLabel}>Prise en charge</Text>
                     <Text style={styles.priceAmount}>7 DH</Text>
                   </View>
                   <View style={styles.priceRow}>
-                    <Text style={styles.priceLabel}>Trajet ({distance.toFixed(2)} km × 3 DH)</Text>
+                    <Text style={styles.priceLabel}>
+                      Trajet ({distance.toFixed(2)} km × 3 DH)
+                    </Text>
                     <Text style={styles.priceAmount}>{(distance * 3).toFixed(2)} DH</Text>
                   </View>
                   <View style={styles.totalDivider} />
                   <View style={styles.priceRow}>
                     <Text style={styles.totalLabel}>Total</Text>
-                    <Text style={styles.totalAmount}>{price} DH</Text>
+                    <Text style={styles.totalAmount}>{price.toFixed(2)} DH</Text>
                   </View>
                 </View>
 
-                {/* Action Buttons */}
                 <View style={styles.modalActions}>
                   <TouchableOpacity 
                     style={styles.cancelButton}
-                    onPress={cancelReservation}
+                    onPress={cancelReservationHandler}
                   >
                     <Text style={styles.cancelButtonText}>Annuler</Text>
                   </TouchableOpacity>
@@ -691,6 +682,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 4,
   },
+  etaInfo: {
+    fontSize: 12,
+    color: '#6b7280',
+    marginTop: 2,
+  },
   sheetContent: {
     flex: 1,
     paddingHorizontal: 24,
@@ -705,47 +701,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     letterSpacing: 0.5,
   },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  pickupDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: '#10b981',
-    backgroundColor: '#d1fae5',
-    marginRight: 12,
-  },
-  dropoffPin: {
-    width: 20,
-    height: 24,
-    marginRight: 12,
-    alignItems: 'center',
-  },
-  pinCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#ef4444',
-  },
-  pinPoint: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 6,
-    borderRightWidth: 6,
-    borderTopWidth: 8,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: '#ef4444',
-    marginTop: -4,
-  },
-  input: {
-    flex: 1,
-    fontSize: 16,
-    color: '#000',
-  },
   dottedLineContainer: {
     marginLeft: 10,
     marginBottom: 20,
@@ -757,29 +712,12 @@ const styles = StyleSheet.create({
     borderLeftColor: '#d1d5db',
     borderStyle: 'dashed',
   },
-  suggestionsScroll: {
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  suggestionsContainer: {
-    paddingRight: 24,
-  },
-  suggestionChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 20,
-    marginRight: 12,
-  },
-  suggestionText: {
-    fontSize: 14,
-    color: '#000',
-  },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: '#1f2937',
     marginBottom: 12,
+    marginTop: 12,
   },
   taxiList: {
     paddingBottom: 100,
@@ -957,6 +895,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#6b7280',
     fontWeight: '600',
+    flex: 1,
   },
   tripValue: {
     fontSize: 14,
